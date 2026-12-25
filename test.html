@@ -1,0 +1,1247 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 鏡頭物件偵測｜電腦版 + AI 眼鏡注視 3 秒彈出說明</title>
+    <!-- 引入 TensorFlow.js 與 COCO-SSD 預訓練模型 -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <!-- 引入 OpenCC-JS，確保標題與內文 100% 轉為繁體中文 -->
+    <script src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100vh;
+            overflow: hidden;
+            font-family: "Microsoft JhengHei", "Noto Sans TC", "Noto Sans JP", "Noto Sans KR", sans-serif;
+            background: #000000;
+            color: #f0f0f0;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* ==================== 1. 原始電腦版介面 ==================== */
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 20px;
+            background: #0a0a0a;
+            border-bottom: 1px solid #262626;
+            flex-shrink: 0;
+            gap: 12px;
+        }
+        .header h2 {
+            margin: 0;
+            font-size: 18px;
+            color: #ffffff;
+        }
+        .header-right {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+        .status {
+            font-size: 14px;
+            font-weight: bold;
+            color: #00ff9d;
+        }
+        .lang-select {
+            background: #1f2937;
+            color: #f9fafb;
+            border: 1px solid #374151;
+            border-radius: 6px;
+            padding: 5px 10px;
+            font-size: 13px;
+            cursor: pointer;
+            outline: none;
+        }
+        .lang-select:hover {
+            border-color: #60a5fa;
+        }
+        .main-layout {
+            display: flex;
+            flex: 1;
+            gap: 14px;
+            padding: 14px;
+            overflow: hidden;
+        }
+        .left-pane {
+            flex: 6;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #0d0d0d;
+            border-radius: 10px;
+            border: 1px solid #2e2e2e;
+            box-shadow: 0 0 18px rgba(0, 255, 157, 0.12);
+            overflow: hidden;
+            position: relative;
+        }
+        .camera-wrapper {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #webcam {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: block;
+        }
+        #desktopCanvas {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            max-width: 100%;
+            max-height: 100%;
+            pointer-events: none;
+        }
+        .right-pane {
+            flex: 4;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            min-width: 340px;
+            overflow: hidden;
+        }
+        .info-panel {
+            flex: 5;
+            background: #121212;
+            padding: 14px;
+            border-radius: 10px;
+            border: 1px solid #2e2e2e;
+            border-left: 4px solid #3b82f6;
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+        }
+        .info-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 8px;
+            flex-shrink: 0;
+        }
+        .info-header h3 {
+            margin: 0;
+            font-size: 15px;
+            color: #ffffff;
+        }
+        .tts-controls {
+            display: flex;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .btn-tts {
+            background: #2563eb;
+            color: #ffffff;
+            border: none;
+            padding: 4px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: bold;
+        }
+        .btn-tts:hover:not(:disabled) { background: #1d4ed8; }
+        .btn-tts:disabled { background: #374151; color: #9ca3af; cursor: not-allowed; }
+        .btn-stop {
+            background: #4b5563;
+            color: #ffffff;
+            border: none;
+            padding: 4px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        .btn-stop:hover:not(:disabled) { background: #6b7280; }
+        .btn-stop:disabled { opacity: 0.45; cursor: not-allowed; }
+        .info-content {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .info-content img {
+            width: 100%;
+            max-height: 165px;
+            object-fit: contain;
+            background: #000;
+            border-radius: 6px;
+            border: 1px solid #333;
+        }
+        .info-title {
+            color: #60a5fa;
+            font-size: 16px;
+            font-weight: bold;
+            margin-bottom: 4px;
+        }
+        .info-text {
+            font-size: 13px;
+            line-height: 1.55;
+            color: #d1d5db;
+        }
+        .log-box {
+            flex: 5;
+            background: #121212;
+            padding: 14px;
+            border-radius: 10px;
+            border: 1px solid #2e2e2e;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            padding-bottom: 14px;
+        }
+        .log-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+            flex-shrink: 0;
+        }
+        .log-header h3 {
+            margin: 0;
+            font-size: 15px;
+            color: #ffffff;
+        }
+        .btn-clear {
+            background: #dc3545;
+            color: white;
+            border: none;
+            padding: 4px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        .btn-clear:hover { background: #c82333; }
+        .table-scroll {
+            flex: 1;
+            overflow-y: auto;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+        }
+        th, td {
+            border: 1px solid #2f2f2f;
+            padding: 6px 8px;
+            text-align: left;
+            color: #e0e0e0;
+        }
+        th {
+            background-color: #1f2937;
+            color: #60a5fa;
+            position: sticky;
+            top: 0;
+        }
+        .btn-search {
+            background: #10b981;
+            color: #000000;
+            font-weight: bold;
+            border: none;
+            padding: 4px 8px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 11px;
+        }
+        .btn-search:hover { background: #059669; color: #ffffff; }
+        .loading {
+            color: #9ca3af;
+            font-size: 13px;
+            font-style: italic;
+            margin: 0;
+        }
+
+        /* ==================== 2. 右下角懸浮 AR 眼鏡視窗（可點擊放大） ==================== */
+        .ar-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.72);
+            backdrop-filter: blur(4px);
+            z-index: 90;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.28s ease;
+        }
+        .ar-backdrop.show {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .ar-float-window {
+            position: fixed;
+            right: 20px;
+            bottom: 20px;
+            width: 280px;
+            height: 165px;
+            border-radius: 14px;
+            border: 2px solid rgba(0, 229, 255, 0.7);
+            background: #000;
+            overflow: hidden;
+            z-index: 100;
+            cursor: pointer;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8), 0 0 18px rgba(0, 229, 255, 0.3);
+            transition: all 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+            perspective: 1200px;
+        }
+        .ar-float-window:hover:not(.expanded) {
+            transform: translateY(-4px) scale(1.03);
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.9), 0 0 26px rgba(0, 229, 255, 0.55);
+        }
+
+        .ar-float-window.expanded {
+            right: 50%;
+            bottom: 50%;
+            transform: translate(50%, 50%);
+            width: min(1080px, 92vw);
+            height: min(620px, 84vh);
+            border-radius: 22px;
+            cursor: default;
+            box-shadow: 0 24px 70px rgba(0, 0, 0, 0.95), 0 0 42px rgba(0, 229, 255, 0.25);
+        }
+
+        #arCanvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        .ar-visor-fx {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            background:
+                radial-gradient(circle at center, transparent 50%, rgba(0, 14, 24, 0.72) 100%),
+                repeating-linear-gradient(
+                    0deg,
+                    rgba(0, 255, 213, 0.02) 0px,
+                    rgba(0, 255, 213, 0.02) 1px,
+                    transparent 1px,
+                    transparent 3px
+                );
+        }
+
+        /* 眼鏡中心注視準星（內建 3 秒倒數提示） */
+        .gaze-reticle {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 22px;
+            height: 22px;
+            transform: translate(-50%, -50%);
+            border: 1px solid rgba(0, 229, 255, 0.55);
+            border-radius: 50%;
+            pointer-events: none;
+        }
+        .gaze-reticle::after {
+            content: "";
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 3px;
+            height: 3px;
+            transform: translate(-50%, -50%);
+            background: #00e5ff;
+            border-radius: 50%;
+        }
+
+        .ar-hud-bar {
+            position: absolute;
+            top: 8px;
+            left: 10px;
+            right: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 5;
+            pointer-events: none;
+        }
+        .ar-badge {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(0, 24, 38, 0.72);
+            border: 1px solid rgba(0, 229, 255, 0.45);
+            color: #80f0ff;
+            font-size: 11px;
+            padding: 3px 9px;
+            border-radius: 999px;
+            backdrop-filter: blur(6px);
+        }
+        .rec-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #00ffaa;
+            box-shadow: 0 0 6px #00ffaa;
+            animation: blink 1.5s infinite;
+        }
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+        .ar-toggle-btn {
+            pointer-events: auto;
+            background: rgba(0, 32, 48, 0.85);
+            border: 1px solid rgba(0, 229, 255, 0.65);
+            color: #ffffff;
+            font-size: 11px;
+            padding: 3px 10px;
+            border-radius: 999px;
+            cursor: pointer;
+            display: none;
+        }
+        .ar-float-window.expanded .ar-toggle-btn {
+            display: inline-block;
+        }
+        .ar-toggle-btn:hover {
+            background: rgba(0, 229, 255, 0.32);
+        }
+
+        .ar-hint {
+            position: absolute;
+            bottom: 6px;
+            right: 8px;
+            background: rgba(0, 20, 32, 0.78);
+            color: #00e5ff;
+            font-size: 10px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            border: 1px solid rgba(0, 229, 255, 0.35);
+            pointer-events: none;
+        }
+        .ar-float-window.expanded .ar-hint {
+            display: none;
+        }
+
+        /* 放大後才顯示的 3D 全息說明卡 */
+        .holo-card {
+            position: absolute;
+            right: 20px;
+            top: 56px;
+            width: 280px;
+            background: linear-gradient(135deg, rgba(0, 38, 56, 0.78), rgba(0, 14, 24, 0.88));
+            border: 1px solid rgba(0, 229, 255, 0.65);
+            border-radius: 12px;
+            padding: 12px;
+            backdrop-filter: blur(12px);
+            box-shadow: 0 0 24px rgba(0, 229, 255, 0.28);
+            z-index: 6;
+            display: none;
+            opacity: 0;
+            transform: translateY(8px);
+            transition: opacity 0.25s ease, transform 0.25s ease;
+        }
+        .ar-float-window.expanded .holo-card.visible {
+            display: block;
+            opacity: 1;
+            transform: translateY(0);
+        }
+        .holo-crop {
+            width: 100%;
+            height: 110px;
+            object-fit: contain;
+            background: rgba(0, 0, 0, 0.55);
+            border: 1px solid rgba(0, 229, 255, 0.3);
+            border-radius: 6px;
+            margin-bottom: 8px;
+        }
+        .holo-title {
+            font-size: 16px;
+            font-weight: bold;
+            color: #ffffff;
+            margin-bottom: 4px;
+        }
+        .holo-desc {
+            font-size: 12px;
+            line-height: 1.5;
+            color: #d7f3f8;
+            max-height: 120px;
+            overflow-y: auto;
+            margin-bottom: 8px;
+        }
+        .holo-actions {
+            display: flex;
+            gap: 6px;
+        }
+        .holo-btn {
+            flex: 1;
+            background: rgba(0, 229, 255, 0.18);
+            border: 1px solid rgba(0, 229, 255, 0.6);
+            color: #fff;
+            padding: 5px;
+            border-radius: 6px;
+            font-size: 12px;
+            cursor: pointer;
+        }
+        .holo-btn:hover:not(:disabled) { background: rgba(0, 229, 255, 0.35); }
+        .holo-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+
+    <!-- ========== 原始電腦版介面 ========== -->
+    <div class="header">
+        <h2 id="uiTitle">📷 即時物品偵測與原頁面說明系統</h2>
+        <div class="header-right">
+            <div class="status" id="status">正在載入 AI 模型，請稍候...</div>
+            <select id="langSelect" class="lang-select" onchange="changeLanguage(this.value)">
+                <option value="zh-TW">繁體中文</option>
+                <option value="en">English</option>
+                <option value="ja">日本語</option>
+                <option value="ko">한국어</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="main-layout">
+        <div class="left-pane">
+            <div class="camera-wrapper">
+                <video id="webcam" autoplay muted playsinline></video>
+                <canvas id="desktopCanvas"></canvas>
+            </div>
+        </div>
+
+        <div class="right-pane">
+            <div class="info-panel" id="infoPanel">
+                <div class="info-header">
+                    <h3 id="uiInfoHeading">📖 物品詳細說明</h3>
+                    <div class="tts-controls">
+                        <button class="btn-tts" id="btnSpeak" onclick="speakCurrentInfo()" disabled>🔊 朗讀</button>
+                        <button class="btn-stop" id="btnStop" onclick="stopSpeaking()" disabled>⏹️ 停止</button>
+                    </div>
+                </div>
+                <div id="infoResult">
+                    <p class="loading" id="uiInfoPlaceholder">👀 請將準星（或滑鼠游標）停留在物品上超過 3 秒，說明框將自動彈出...</p>
+                </div>
+            </div>
+
+            <div class="log-box">
+                <div class="log-header">
+                    <h3 id="uiLogHeading">📋 偵測紀錄表</h3>
+                    <button class="btn-clear" id="uiClearBtn" onclick="clearRecords()">清空紀錄</button>
+                </div>
+                <div class="table-scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th id="thClass">類別</th>
+                                <th id="thScore">信心度</th>
+                                <th id="thTime">時間</th>
+                                <th id="thAction">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="recordTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========== 放大時的暗角遮罩 ========== -->
+    <div class="ar-backdrop" id="arBackdrop" onclick="toggleARWindow(false)"></div>
+
+    <!-- ========== 右下角懸浮 AR 眼鏡視窗（點擊放大） ========== -->
+    <div class="ar-float-window" id="arFloatWindow" onclick="handleARWindowClick(event)">
+        <canvas id="arCanvas"></canvas>
+        <div class="ar-visor-fx"></div>
+        <div class="gaze-reticle"></div>
+
+        <div class="ar-hud-bar">
+            <div class="ar-badge">
+                <span class="rec-dot"></span>
+                <span>AR GLASSES</span>
+                <span id="arClock" style="opacity:0.8;">--:--</span>
+            </div>
+            <button class="ar-toggle-btn" onclick="toggleARWindow(false); event.stopPropagation();">縮小視窗 ✕</button>
+        </div>
+
+        <div class="ar-hint">點擊放大眼鏡畫面</div>
+
+        <!-- 凝視超過 3 秒且放大時顯示的全息投影說明卡 -->
+        <div class="holo-card" id="holoCard" onclick="event.stopPropagation()">
+            <img id="holoImg" class="holo-crop" src="" alt="物品裁切圖" style="display:none;">
+            <div class="holo-title" id="holoTitle"></div>
+            <div class="holo-desc" id="holoDesc"></div>
+            <div class="holo-actions">
+                <button class="holo-btn" id="holoSpeakBtn" onclick="speakCurrentInfo()" disabled>🔊 朗讀</button>
+                <button class="holo-btn" id="holoStopBtn" onclick="stopSpeaking()" disabled>⏹️ 停止</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('webcam');
+        const desktopCanvas = document.getElementById('desktopCanvas');
+        const dCtx = desktopCanvas.getContext('2d');
+        const arCanvas = document.getElementById('arCanvas');
+        const aCtx = arCanvas.getContext('2d');
+
+        const arFloatWindow = document.getElementById('arFloatWindow');
+        const arBackdrop = document.getElementById('arBackdrop');
+        const statusText = document.getElementById('status');
+        const tableBody = document.getElementById('recordTableBody');
+        const infoResult = document.getElementById('infoResult');
+        const btnSpeak = document.getElementById('btnSpeak');
+        const btnStop = document.getElementById('btnStop');
+        const holoCard = document.getElementById('holoCard');
+        const holoImg = document.getElementById('holoImg');
+        const holoTitle = document.getElementById('holoTitle');
+        const holoDesc = document.getElementById('holoDesc');
+        const holoSpeakBtn = document.getElementById('holoSpeakBtn');
+        const holoStopBtn = document.getElementById('holoStopBtn');
+
+        const converterToTW = (typeof OpenCC !== 'undefined')
+            ? OpenCC.Converter({ from: 'cn', to: 'tw' })
+            : (text) => text;
+
+        let model = undefined;
+        let currentLang = 'zh-TW';
+        let modelState = 'loading';
+        let activeItemClass = null;
+        let currentSpeechText = '';
+        let isARExpanded = false;
+
+        // ==================== 眼球注視 3 秒計時器狀態 ====================
+        const GAZE_DWELL_MS = 3000; // 凝視滿 3 秒觸發
+        let gazeTargetClass = null;
+        let gazeStartTime = 0;
+        let gazeTriggeredClass = null;
+        // 滑鼠游標座標（在電腦上模擬眼球注視點）
+        let desktopPointer = { x: null, y: null, active: false };
+        let arPointer = { x: null, y: null, active: false };
+
+        const recordedClasses = new Set();
+        const capturedImages = new Map();
+
+        const i18n = {
+            'zh-TW': {
+                pageTitle: 'AI 鏡頭物件偵測｜電腦版 + AI 眼鏡注視 3 秒彈出說明',
+                title: '📷 即時物品偵測與原頁面說明系統',
+                statusLoading: '正在載入 AI 模型，請稍候...',
+                statusReady: '✅ 就緒！注視物品超過 3 秒即可彈出說明',
+                statusError: '❌ 無法啟動攝影機或載入模型，請確認權限與網路。',
+                infoHeading: '📖 物品詳細說明',
+                speakBtn: '🔊 朗讀',
+                stopBtn: '⏹️ 停止',
+                infoPlaceholder: '👀 請將準星（或滑鼠游標）停留在物品上超過 3 秒，說明框將自動彈出...',
+                clearedMsg: '紀錄已清空，請重新注視物品超過 3 秒...',
+                logHeading: '📋 偵測紀錄表',
+                clearBtn: '清空紀錄',
+                thClass: '類別',
+                thScore: '信心度',
+                thTime: '時間',
+                thAction: '操作',
+                viewBtn: '查看說明',
+                querying: '正在查詢繁體中文說明，請稍候...',
+                noExtract: '目前沒有詳細文字說明。',
+                sourceNote: '圖片：偵測框內裁切圖 ｜ 來源：Wikipedia（繁體中文）',
+                sourceNoteTranslated: '圖片：偵測框內裁切圖 ｜ 來源：Wikipedia（已自動翻譯為繁體中文）',
+                notFound: '找不到對應的說明資料',
+                errorPrefix: '無法自動取得文字說明',
+                errorSuffix: '上方保留該物品的裁切圖。',
+                ttsUnsupported: '您的瀏覽器不支援語音朗讀功能。',
+                wikiLang: 'zh',
+                wikiVariant: 'zh-tw',
+                translateLang: 'zh-TW',
+                timeLocale: 'zh-TW',
+                speechLang: 'zh-TW'
+            },
+            'en': {
+                pageTitle: 'AI Object Detection | Gaze Dwell 3s Info',
+                title: '📷 Real-Time Object Detection & Info',
+                statusLoading: 'Loading AI model, please wait...',
+                statusReady: '✅ Ready! Look at an object for 3s to show info',
+                statusError: '❌ Cannot access camera or load model.',
+                infoHeading: '📖 Object Details',
+                speakBtn: '🔊 Read',
+                stopBtn: '⏹️ Stop',
+                infoPlaceholder: '👀 Keep the reticle (or cursor) on an object for 3 seconds to pop up details...',
+                clearedMsg: 'Records cleared. Gaze at an object for 3s...',
+                logHeading: '📋 Detection Log',
+                clearBtn: 'Clear',
+                thClass: 'Class',
+                thScore: 'Confidence',
+                thTime: 'Time',
+                thAction: 'Action',
+                viewBtn: 'Details',
+                querying: 'Fetching English description...',
+                noExtract: 'No detailed description available.',
+                sourceNote: 'Image: Detected bbox crop | Source: Wikipedia (English)',
+                sourceNoteTranslated: 'Image: Detected bbox crop | Source: Wikipedia',
+                notFound: 'No matching article found',
+                errorPrefix: 'Could not retrieve description',
+                errorSuffix: 'Showing the cropped object image above.',
+                ttsUnsupported: 'Browser does not support speech synthesis.',
+                wikiLang: 'en',
+                wikiVariant: '',
+                translateLang: 'en',
+                timeLocale: 'en-US',
+                speechLang: 'en-US'
+            },
+            'ja': {
+                pageTitle: 'AI 物体検出｜3秒注視で解説表示',
+                title: '📷 リアルタイム物体検出＆解説システム',
+                statusLoading: 'AIモデルを読み込み中...',
+                statusReady: '✅ 準備完了！3秒間見つめると解説が表示されます',
+                statusError: '❌ カメラまたはモデルの読み込みに失敗しました。',
+                infoHeading: '📖 物の詳細',
+                speakBtn: '🔊 読み上げ',
+                stopBtn: '⏹️ 停止',
+                infoPlaceholder: '👀 対象物を3秒間注視（またはカーソルを合わせる）すると解説が表示されます...',
+                clearedMsg: '履歴をクリアしました...',
+                logHeading: '📋 検出履歴',
+                clearBtn: 'クリア',
+                thClass: 'カテゴリ',
+                thScore: '信頼度',
+                thTime: '時刻',
+                thAction: '操作',
+                viewBtn: '詳細を見る',
+                querying: '日本語の説明を取得中...',
+                noExtract: '詳細な説明がありません。',
+                sourceNote: '画像：検出枠の切り抜き ｜ 出典：Wikipedia（日本語）',
+                sourceNoteTranslated: '画像：検出枠の切り抜き ｜ 出典：Wikipedia（自動翻訳）',
+                notFound: '該当する解説が見つかりません',
+                errorPrefix: '解説を取得できませんでした',
+                errorSuffix: '上に切り抜き画像を表示しています。',
+                ttsUnsupported: '音声読み上げに非対応のブラウザです。',
+                wikiLang: 'ja',
+                wikiVariant: '',
+                translateLang: 'ja',
+                timeLocale: 'ja-JP',
+                speechLang: 'ja-JP'
+            },
+            'ko': {
+                pageTitle: 'AI 사물 감지 | 3초 응시 시 설명 표시',
+                title: '📷 실시간 사물 감지 및 설명 시스템',
+                statusLoading: 'AI 모델을 불러오는 중...',
+                statusReady: '✅ 준비 완료! 3초 동안 바라보면 설명이 나타납니다',
+                statusError: '❌ 카메라 또는 모델을 불러올 수 없습니다.',
+                infoHeading: '📖 사물 상세 설명',
+                speakBtn: '🔊 읽기',
+                stopBtn: '⏹️ 중지',
+                infoPlaceholder: '👀 물체를 3초 동안 응시하거나 마우스를 올리면 설명이 표시됩니다...',
+                clearedMsg: '기록이 삭제되었습니다...',
+                logHeading: '📋 감지 기록',
+                clearBtn: '기록 삭제',
+                thClass: '분류',
+                thScore: '신뢰도',
+                thTime: '시간',
+                thAction: '작업',
+                viewBtn: '설명 보기',
+                querying: '한국어 설명을 불러오는 중...',
+                noExtract: '상세 설명이 없습니다.',
+                sourceNote: '이미지: 감지 영역 잘라내기 | 출처: Wikipedia (한국어)',
+                sourceNoteTranslated: '이미지: 감지 영역 잘라내기 | 출처: Wikipedia (자동 번역)',
+                notFound: '일치하는 설명 없음',
+                errorPrefix: '설명을 가져올 수 없습니다',
+                errorSuffix: '위에서 잘라낸 이미지를 확인하세요.',
+                ttsUnsupported: '음성 읽기를 지원하지 않는 브라우저입니다.',
+                wikiLang: 'ko',
+                wikiVariant: '',
+                translateLang: 'ko',
+                timeLocale: 'ko-KR',
+                speechLang: 'ko-KR'
+            }
+        };
+
+        // 監聽滑鼠位置（模擬眼球在電腦畫面與 AR 視窗上的注視點）
+        const leftPane = document.querySelector('.left-pane');
+        leftPane.addEventListener('mousemove', (e) => {
+            const rect = desktopCanvas.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+            desktopPointer.x = (e.clientX - rect.left) * (desktopCanvas.width / rect.width);
+            desktopPointer.y = (e.clientY - rect.top) * (desktopCanvas.height / rect.height);
+            desktopPointer.active = true;
+        });
+        leftPane.addEventListener('mouseleave', () => {
+            desktopPointer.active = false;
+        });
+
+        arFloatWindow.addEventListener('mousemove', (e) => {
+            const rect = arFloatWindow.getBoundingClientRect();
+            arPointer.x = e.clientX - rect.left;
+            arPointer.y = e.clientY - rect.top;
+            arPointer.active = true;
+        });
+        arFloatWindow.addEventListener('mouseleave', () => {
+            arPointer.active = false;
+        });
+
+        setInterval(() => {
+            document.getElementById('arClock').innerText = new Date().toLocaleTimeString('zh-TW', {
+                hour: '2-digit', minute: '2-digit', hour12: false
+            });
+        }, 1000);
+
+        function handleARWindowClick() {
+            if (!isARExpanded) toggleARWindow(true);
+        }
+
+        function toggleARWindow(expand) {
+            isARExpanded = expand;
+            arFloatWindow.classList.toggle('expanded', expand);
+            arBackdrop.classList.toggle('show', expand);
+            setTimeout(syncARCanvasSize, 50);
+            setTimeout(syncARCanvasSize, 340);
+        }
+
+        function stopSpeaking() {
+            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+            btnStop.disabled = true;
+            holoStopBtn.disabled = true;
+        }
+
+        function speakCurrentInfo() {
+            const t = i18n[currentLang];
+            if (!('speechSynthesis' in window)) { alert(t.ttsUnsupported); return; }
+            if (!currentSpeechText) return;
+            stopSpeaking();
+            const utter = new SpeechSynthesisUtterance(currentSpeechText);
+            utter.lang = t.speechLang;
+            utter.onstart = () => { btnStop.disabled = false; holoStopBtn.disabled = false; };
+            utter.onend = () => { btnStop.disabled = true; holoStopBtn.disabled = true; };
+            utter.onerror = () => { btnStop.disabled = true; holoStopBtn.disabled = true; };
+            window.speechSynthesis.speak(utter);
+        }
+
+        function changeLanguage(lang) {
+            stopSpeaking();
+            currentLang = lang;
+            const t = i18n[lang];
+            document.documentElement.lang = lang;
+            document.title = t.pageTitle;
+            document.getElementById('uiTitle').innerText = t.title;
+            document.getElementById('uiInfoHeading').innerText = t.infoHeading;
+            btnSpeak.innerText = t.speakBtn;
+            btnStop.innerText = t.stopBtn;
+            holoSpeakBtn.innerText = t.speakBtn;
+            holoStopBtn.innerText = t.stopBtn;
+            document.getElementById('uiLogHeading').innerText = t.logHeading;
+            document.getElementById('uiClearBtn').innerText = t.clearBtn;
+            document.getElementById('thClass').innerText = t.thClass;
+            document.getElementById('thScore').innerText = t.thScore;
+            document.getElementById('thTime').innerText = t.thTime;
+            document.getElementById('thAction').innerText = t.thAction;
+
+            if (modelState === 'loading') statusText.innerText = t.statusLoading;
+            else if (modelState === 'ready') statusText.innerText = t.statusReady;
+            else statusText.innerText = t.statusError;
+
+            document.querySelectorAll('.btn-search').forEach(btn => btn.innerText = t.viewBtn);
+            if (activeItemClass) showItemInfoInPage(activeItemClass);
+            else {
+                const ph = document.getElementById('uiInfoPlaceholder');
+                if (ph) ph.innerText = t.infoPlaceholder;
+            }
+        }
+
+        async function setupCamera() {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+                audio: false
+            });
+            video.srcObject = stream;
+            return new Promise((resolve) => {
+                video.onloadedmetadata = () => {
+                    desktopCanvas.width = video.videoWidth;
+                    desktopCanvas.height = video.videoHeight;
+                    syncDesktopCanvasSize();
+                    syncARCanvasSize();
+                    resolve(video);
+                };
+            });
+        }
+
+        function syncDesktopCanvasSize() {
+            const rect = video.getBoundingClientRect();
+            const videoRatio = video.videoWidth / video.videoHeight;
+            const elemRatio = rect.width / rect.height;
+            let drawW = rect.width, drawH = rect.height;
+            if (elemRatio > videoRatio) drawW = rect.height * videoRatio;
+            else drawH = rect.width / videoRatio;
+            desktopCanvas.style.width = `${drawW}px`;
+            desktopCanvas.style.height = `${drawH}px`;
+        }
+
+        function syncARCanvasSize() {
+            arCanvas.width = arFloatWindow.clientWidth;
+            arCanvas.height = arFloatWindow.clientHeight;
+        }
+        window.addEventListener('resize', () => {
+            syncDesktopCanvasSize();
+            syncARCanvasSize();
+        });
+
+        function captureBboxCrop(bbox) {
+            const [x, y, w, h] = bbox;
+            const sx = Math.max(0, Math.floor(x));
+            const sy = Math.max(0, Math.floor(y));
+            const sw = Math.min(video.videoWidth - sx, Math.ceil(w));
+            const sh = Math.min(video.videoHeight - sy, Math.ceil(h));
+            const snap = document.createElement('canvas');
+            snap.width = Math.max(1, sw);
+            snap.height = Math.max(1, sh);
+            snap.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+            return snap.toDataURL('image/jpeg', 0.92);
+        }
+
+        function clearRecords() {
+            stopSpeaking();
+            recordedClasses.clear();
+            capturedImages.clear();
+            activeItemClass = null;
+            gazeTargetClass = null;
+            gazeTriggeredClass = null;
+            currentSpeechText = '';
+            btnSpeak.disabled = true;
+            holoSpeakBtn.disabled = true;
+            holoCard.classList.remove('visible');
+            tableBody.innerHTML = '';
+            infoResult.innerHTML = `<p class="loading" id="uiInfoPlaceholder">${i18n[currentLang].clearedMsg}</p>`;
+            holoImg.style.display = 'none';
+            holoTitle.innerText = '';
+            holoDesc.innerText = '';
+        }
+
+        async function translateText(text, targetLang) {
+            if (!text || targetLang === 'en') return text;
+            const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=en|${encodeURIComponent(targetLang)}`;
+            const res = await fetch(url);
+            if (!res.ok) return text;
+            const data = await res.json();
+            return data?.responseData?.translatedText || text;
+        }
+
+        async function fetchLocalizedWikiInfo(itemClass, t) {
+            if (t.wikiLang !== 'en') {
+                try {
+                    const llUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(itemClass)}&prop=langlinks&lllang=${t.wikiLang}&redirects=1&format=json&origin=*`;
+                    const llRes = await fetch(llUrl);
+                    const llData = await llRes.json();
+                    const page = Object.values(llData.query?.pages || {})[0];
+                    const localizedTitle = page?.langlinks?.[0]?.['*'];
+                    if (localizedTitle) {
+                        const variantParam = t.wikiVariant ? `&variant=${t.wikiVariant}` : '';
+                        const exUrl = `https://${t.wikiLang}.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(localizedTitle)}&prop=extracts|info&inprop=displaytitle&exintro=1&explaintext=1&redirects=1&converttitles=1${variantParam}&format=json&origin=*`;
+                        const exRes = await fetch(exUrl);
+                        const exData = await exRes.json();
+                        const exPage = Object.values(exData.query?.pages || {})[0];
+                        if (exPage && exPage.extract) {
+                            const finalTitle = exPage.displaytitle
+                                ? exPage.displaytitle.replace(/<[^>]*>/g, '')
+                                : (exPage.title || localizedTitle);
+                            return { title: finalTitle, extract: exPage.extract.trim(), translated: false };
+                        }
+                    }
+                } catch (_) {}
+            }
+            const enRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(itemClass)}`);
+            if (!enRes.ok) throw new Error(t.notFound);
+            const enData = await enRes.json();
+            if (t.wikiLang === 'en') return { title: enData.title, extract: enData.extract || t.noExtract, translated: false };
+            const [trTitle, trExtract] = await Promise.all([
+                translateText(enData.title, t.translateLang),
+                translateText(enData.extract || '', t.translateLang)
+            ]);
+            return { title: trTitle || enData.title, extract: trExtract || t.noExtract, translated: true };
+        }
+
+        async function showItemInfoInPage(itemClass) {
+            stopSpeaking();
+            activeItemClass = itemClass;
+            currentSpeechText = '';
+            btnSpeak.disabled = true;
+            holoSpeakBtn.disabled = true;
+
+            const t = i18n[currentLang];
+            const imgDataUrl = capturedImages.get(itemClass) || '';
+            const imgHtml = imgDataUrl ? `<img src="${imgDataUrl}" alt="${itemClass}">` : '';
+
+            holoCard.classList.add('visible');
+            infoResult.innerHTML = `
+                <div class="info-content">
+                    ${imgHtml}
+                    <div class="info-text">
+                        <div class="info-title">${itemClass}</div>
+                        <p class="loading">${t.querying}</p>
+                    </div>
+                </div>
+            `;
+            if (imgDataUrl) { holoImg.src = imgDataUrl; holoImg.style.display = 'block'; }
+            holoTitle.innerText = itemClass;
+            holoDesc.innerText = t.querying;
+
+            try {
+                const info = await fetchLocalizedWikiInfo(itemClass, t);
+                const displayTitle = currentLang === 'zh-TW' ? converterToTW(info.title) : info.title;
+                const displayExtract = currentLang === 'zh-TW' ? converterToTW(info.extract) : info.extract;
+
+                currentSpeechText = `${displayTitle}。${displayExtract}`;
+                btnSpeak.disabled = false;
+                holoSpeakBtn.disabled = false;
+
+                infoResult.innerHTML = `
+                    <div class="info-content">
+                        ${imgHtml}
+                        <div class="info-text">
+                            <div class="info-title">${displayTitle}</div>
+                            <p style="margin: 0 0 6px 0;">${displayExtract}</p>
+                            <small style="color: #9ca3af;">${info.translated ? t.sourceNoteTranslated : t.sourceNote}</small>
+                        </div>
+                    </div>
+                `;
+                holoTitle.innerText = displayTitle;
+                holoDesc.innerText = displayExtract;
+            } catch (error) {
+                infoResult.innerHTML = `
+                    <div class="info-content">
+                        ${imgHtml}
+                        <div class="info-text">
+                            <div class="info-title">${itemClass}</div>
+                            <p style="color: #f87171; margin: 0;">${t.errorPrefix}（${error.message}），${t.errorSuffix}</p>
+                        </div>
+                    </div>
+                `;
+                holoDesc.innerText = error.message;
+            }
+        }
+
+        // 只寫入紀錄表與截圖，不再一偵測到就立刻彈出說明框（改由注視 3 秒或點擊按鈕觸發）
+        async function logAndProcessItemAsync(itemClass, score, bbox) {
+            if (recordedClasses.has(itemClass)) return;
+            recordedClasses.add(itemClass);
+
+            const t = i18n[currentLang];
+            const timeStr = new Date().toLocaleTimeString(t.timeLocale, { hour12: false });
+            capturedImages.set(itemClass, captureBboxCrop(bbox));
+
+            const row = document.createElement('tr');
+            row.innerHTML = `
+                <td><strong>${itemClass}</strong></td>
+                <td>${Math.round(score * 100)}%</td>
+                <td>${timeStr}</td>
+                <td>
+                    <button class="btn-search" onclick="showItemInfoInPage('${itemClass}')">${t.viewBtn}</button>
+                </td>
+            `;
+            tableBody.prepend(row);
+        }
+
+        // 判斷某個點 (px, py) 是否落在物品框 [x, y, w, h] 內
+        function isPointInBox(px, py, bbox) {
+            const [x, y, w, h] = bbox;
+            return px >= x && px <= x + w && py >= y && py <= y + h;
+        }
+
+        // 在畫布上繪製 3 秒注視倒數圓環
+        function drawGazeProgressRing(context, cx, cy, progress, remainSec, radius = 22) {
+            context.save();
+            // 背景淡圓環
+            context.strokeStyle = 'rgba(0, 229, 255, 0.28)';
+            context.lineWidth = 4;
+            context.beginPath();
+            context.arc(cx, cy, radius, 0, Math.PI * 2);
+            context.stroke();
+
+            // 倒數進度條
+            context.strokeStyle = progress >= 1 ? '#00ffaa' : '#00e5ff';
+            context.lineWidth = 4;
+            context.lineCap = 'round';
+            context.shadowColor = '#00e5ff';
+            context.shadowBlur = 10;
+            context.beginPath();
+            context.arc(cx, cy, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+            context.stroke();
+
+            // 中間剩餘秒數文字
+            context.shadowBlur = 0;
+            context.fillStyle = '#ffffff';
+            context.font = 'bold 12px "Segoe UI", sans-serif';
+            context.textAlign = 'center';
+            context.textBaseline = 'middle';
+            context.fillText(`${remainSec}s`, cx, cy);
+            context.restore();
+        }
+
+        // 更新眼球注視 3 秒狀態（優先使用滑鼠游標，若無則使用畫面正中央準星）
+        function updateGazeDwell(predictions) {
+            const validPreds = predictions.filter(p => p.score > 0.65);
+            const gazeX = desktopPointer.active ? desktopPointer.x : desktopCanvas.width / 2;
+            const gazeY = desktopPointer.active ? desktopPointer.y : desktopCanvas.height / 2;
+
+            const hitPred = validPreds.find(p => isPointInBox(gazeX, gazeY, p.bbox));
+            const now = performance.now();
+
+            if (!hitPred) {
+                gazeTargetClass = null;
+                gazeTriggeredClass = null;
+                return { gazeX, gazeY, progress: 0, hitClass: null, remainSec: 0 };
+            }
+
+            if (gazeTargetClass !== hitPred.class) {
+                gazeTargetClass = hitPred.class;
+                gazeStartTime = now;
+                gazeTriggeredClass = null;
+            }
+
+            const elapsed = now - gazeStartTime;
+            const progress = Math.min(1, elapsed / GAZE_DWELL_MS);
+            const remainSec = Math.max(0, (GAZE_DWELL_MS - elapsed) / 1000).toFixed(1);
+
+            // 注視滿 3 秒且尚未觸發過此物品 → 自動彈出說明框！
+            if (elapsed >= GAZE_DWELL_MS && gazeTriggeredClass !== hitPred.class) {
+                gazeTriggeredClass = hitPred.class;
+                showItemInfoInPage(hitPred.class);
+            }
+
+            return { gazeX, gazeY, progress, hitClass: hitPred.class, remainSec };
+        }
+
+        function renderARGlassesView(predictions, gazeState) {
+            const cw = arCanvas.width;
+            const ch = arCanvas.height;
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            if (!vw || !vh) return;
+
+            const scale = Math.max(cw / vw, ch / vh);
+            const drawW = vw * scale;
+            const drawH = vh * scale;
+            const offsetX = (cw - drawW) / 2;
+            const offsetY = (ch - drawH) / 2;
+
+            aCtx.clearRect(0, 0, cw, ch);
+            aCtx.drawImage(video, offsetX, offsetY, drawW, drawH);
+
+            predictions.forEach(pred => {
+                if (pred.score <= 0.65) return;
+                const [x, y, w, h] = pred.bbox;
+                const sx = x * scale + offsetX;
+                const sy = y * scale + offsetY;
+                const sw = w * scale;
+                const sh = h * scale;
+                const isTarget = pred.class === activeItemClass;
+                const isGazing = pred.class === gazeState.hitClass;
+                const color = isTarget ? '#00e5ff' : (isGazing ? '#ffea00' : '#00ffaa');
+                const corner = Math.min(isARExpanded ? 24 : 12, sw * 0.28, sh * 0.28);
+
+                aCtx.save();
+                aCtx.strokeStyle = color;
+                aCtx.lineWidth = isARExpanded ? (isTarget ? 3 : 2) : 1.5;
+                aCtx.shadowColor = color;
+                aCtx.shadowBlur = isARExpanded ? 10 : 5;
+
+                aCtx.beginPath();
+                aCtx.moveTo(sx, sy + corner); aCtx.lineTo(sx, sy); aCtx.lineTo(sx + corner, sy);
+                aCtx.moveTo(sx + sw - corner, sy); aCtx.lineTo(sx + sw, sy); aCtx.lineTo(sx + sw, sy + corner);
+                aCtx.moveTo(sx, sy + sh - corner); aCtx.lineTo(sx, sy + sh); aCtx.lineTo(sx + corner, sy + sh);
+                aCtx.moveTo(sx + sw - corner, sy + sh); aCtx.lineTo(sx + sw, sy + sh); aCtx.lineTo(sx + sw, sy + sh - corner);
+                aCtx.stroke();
+
+                aCtx.shadowBlur = 0;
+                const label = isARExpanded
+                    ? `${pred.class.toUpperCase()} ${Math.round(pred.score * 100)}%`
+                    : pred.class.toUpperCase();
+                aCtx.font = `bold ${isARExpanded ? 13 : 9}px "Segoe UI", sans-serif`;
+                const tw = aCtx.measureText(label).width;
+                aCtx.fillStyle = 'rgba(0, 20, 32, 0.78)';
+                aCtx.fillRect(sx, sy - (isARExpanded ? 22 : 14), tw + 10, isARExpanded ? 19 : 13);
+                aCtx.fillStyle = '#fff';
+                aCtx.fillText(label, sx + 5, sy - (isARExpanded ? 8 : 4));
+
+                if (isARExpanded && isTarget && holoCard.classList.contains('visible')) {
+                    const startX = sx + sw;
+                    const startY = sy + sh * 0.35;
+                    const endX = cw - 300;
+                    const endY = 120;
+                    aCtx.strokeStyle = 'rgba(0, 229, 255, 0.75)';
+                    aCtx.lineWidth = 1.5;
+                    aCtx.setLineDash([6, 4]);
+                    aCtx.beginPath();
+                    aCtx.moveTo(startX, startY);
+                    aCtx.lineTo(startX + 24, startY);
+                    aCtx.lineTo(endX, endY);
+                    aCtx.stroke();
+                    aCtx.setLineDash([]);
+                }
+                aCtx.restore();
+            });
+
+            // 若正在注視中，於 AR 眼鏡中心繪製倒數環
+            if (gazeState.hitClass && gazeState.progress < 1) {
+                drawGazeProgressRing(aCtx, cw / 2, ch / 2, gazeState.progress, gazeState.remainSec, isARExpanded ? 26 : 16);
+            }
+        }
+
+        async function detectFrame() {
+            syncDesktopCanvasSize();
+            const predictions = await model.detect(video);
+            dCtx.clearRect(0, 0, desktopCanvas.width, desktopCanvas.height);
+
+            // 更新注視 3 秒判斷
+            const gazeState = updateGazeDwell(predictions);
+
+            // 1. 繪製原始電腦版偵測框
+            predictions.forEach(prediction => {
+                if (prediction.score > 0.65) {
+                    const [x, y, width, height] = prediction.bbox;
+                    const text = `${prediction.class} (${Math.round(prediction.score * 100)}%)`;
+                    const isGazing = prediction.class === gazeState.hitClass;
+                    const isRecorded = recordedClasses.has(prediction.class);
+
+                    dCtx.strokeStyle = isGazing ? '#00e5ff' : (isRecorded ? '#00ff9d' : '#ffea00');
+                    dCtx.lineWidth = isGazing ? 5 : 4;
+                    dCtx.strokeRect(x, y, width, height);
+
+                    dCtx.fillStyle = dCtx.strokeStyle;
+                    dCtx.font = 'bold 22px Arial';
+                    dCtx.fillText(text, x, y > 26 ? y - 8 : 26);
+
+                    logAndProcessItemAsync(prediction.class, prediction.score, prediction.bbox);
+                }
+            });
+
+            // 在電腦版注視點上繪製 3 秒倒數進度環
+            if (gazeState.hitClass && gazeState.progress < 1) {
+                drawGazeProgressRing(dCtx, gazeState.gazeX, gazeState.gazeY, gazeState.progress, gazeState.remainSec, 28);
+            }
+
+            // 2. 同步繪製右下角懸浮 AR 眼鏡畫面
+            renderARGlassesView(predictions, gazeState);
+
+            requestAnimationFrame(detectFrame);
+        }
+
+        async function main() {
+            try {
+                await setupCamera();
+                model = await cocoSsd.load();
+                modelState = 'ready';
+                statusText.innerText = i18n[currentLang].statusReady;
+                detectFrame();
+            } catch (err) {
+                modelState = 'error';
+                statusText.innerText = i18n[currentLang].statusError;
+                statusText.style.color = '#f87171';
+                console.error(err);
+            }
+        }
+
+        main();
+    </script>
+</body>
+</html>
