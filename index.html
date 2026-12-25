@@ -36,6 +36,7 @@
             border-bottom: 1px solid #262626;
             flex-shrink: 0;
             gap: 12px;
+            flex-wrap: wrap;
         }
         .header h2 {
             margin: 0;
@@ -45,12 +46,26 @@
         .header-right {
             display: flex;
             align-items: center;
-            gap: 14px;
+            gap: 10px;
+            flex-wrap: wrap;
         }
         .status {
-            font-size: 14px;
+            font-size: 13px;
             font-weight: bold;
             color: #00ff9d;
+        }
+        .btn-cam-switch {
+            background: #0f766e;
+            color: #ffffff;
+            border: 1px solid #14b8a6;
+            border-radius: 6px;
+            padding: 5px 10px;
+            font-size: 13px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .btn-cam-switch:hover {
+            background: #0d9488;
         }
         .lang-select {
             background: #1f2937;
@@ -112,7 +127,7 @@
             display: flex;
             flex-direction: column;
             gap: 12px;
-            min-width: 340px;
+            min-width: 300px;
             overflow: hidden;
         }
         .info-panel {
@@ -263,6 +278,36 @@
             margin: 0;
         }
 
+        /* ==================== 手機直屏自適應 ==================== */
+        @media (max-width: 768px) {
+            html, body {
+                height: auto;
+                min-height: 100vh;
+                overflow-y: auto;
+            }
+            .main-layout {
+                flex-direction: column;
+                overflow: visible;
+            }
+            .left-pane {
+                min-height: 45vh;
+                flex: none;
+            }
+            .right-pane {
+                min-width: 0;
+                flex: none;
+            }
+            .info-panel, .log-box {
+                max-height: 36vh;
+            }
+            .ar-float-window {
+                width: 170px;
+                height: 105px;
+                right: 12px;
+                bottom: 12px;
+            }
+        }
+
         /* ==================== 2. 右下角懸浮 AR 眼鏡視窗（可點擊放大） ==================== */
         .ar-backdrop {
             position: fixed;
@@ -304,7 +349,7 @@
             right: 50%;
             bottom: 50%;
             transform: translate(50%, 50%);
-            width: min(1080px, 92vw);
+            width: min(1080px, 94vw);
             height: min(620px, 84vh);
             border-radius: 22px;
             cursor: default;
@@ -334,7 +379,6 @@
                 );
         }
 
-        /* 眼鏡中心注視準星（內建 3 秒倒數提示） */
         .gaze-reticle {
             position: absolute;
             top: 50%;
@@ -427,7 +471,6 @@
             display: none;
         }
 
-        /* 放大後才顯示的 3D 全息說明卡 */
         .holo-card {
             position: absolute;
             right: 20px;
@@ -498,6 +541,7 @@
         <h2 id="uiTitle">📷 即時物品偵測與原頁面說明系統</h2>
         <div class="header-right">
             <div class="status" id="status">正在載入 AI 模型，請稍候...</div>
+            <button class="btn-cam-switch" id="btnSwitchCam" onclick="switchCamera()">🔄 切換為前鏡頭</button>
             <select id="langSelect" class="lang-select" onchange="changeLanguage(this.value)">
                 <option value="zh-TW">繁體中文</option>
                 <option value="en">English</option>
@@ -571,7 +615,6 @@
 
         <div class="ar-hint">點擊放大眼鏡畫面</div>
 
-        <!-- 凝視超過 3 秒且放大時顯示的全息投影說明卡 -->
         <div class="holo-card" id="holoCard" onclick="event.stopPropagation()">
             <img id="holoImg" class="holo-crop" src="" alt="物品裁切圖" style="display:none;">
             <div class="holo-title" id="holoTitle"></div>
@@ -593,6 +636,7 @@
         const arFloatWindow = document.getElementById('arFloatWindow');
         const arBackdrop = document.getElementById('arBackdrop');
         const statusText = document.getElementById('status');
+        const btnSwitchCam = document.getElementById('btnSwitchCam');
         const tableBody = document.getElementById('recordTableBody');
         const infoResult = document.getElementById('infoResult');
         const btnSpeak = document.getElementById('btnSpeak');
@@ -609,6 +653,8 @@
             : (text) => text;
 
         let model = undefined;
+        let currentStream = null;
+        let currentFacingMode = 'environment'; // 預設開啟手機後置鏡頭 ('environment' | 'user')
         let currentLang = 'zh-TW';
         let modelState = 'loading';
         let activeItemClass = null;
@@ -616,13 +662,11 @@
         let isARExpanded = false;
 
         // ==================== 眼球注視 3 秒計時器狀態 ====================
-        const GAZE_DWELL_MS = 3000; // 凝視滿 3 秒觸發
+        const GAZE_DWELL_MS = 3000;
         let gazeTargetClass = null;
         let gazeStartTime = 0;
         let gazeTriggeredClass = null;
-        // 滑鼠游標座標（在電腦上模擬眼球注視點）
         let desktopPointer = { x: null, y: null, active: false };
-        let arPointer = { x: null, y: null, active: false };
 
         const recordedClasses = new Set();
         const capturedImages = new Map();
@@ -634,6 +678,8 @@
                 statusLoading: '正在載入 AI 模型，請稍候...',
                 statusReady: '✅ 就緒！注視物品超過 3 秒即可彈出說明',
                 statusError: '❌ 無法啟動攝影機或載入模型，請確認權限與網路。',
+                switchToFront: '🔄 切換為前鏡頭',
+                switchToBack: '🔄 切換為後鏡頭',
                 infoHeading: '📖 物品詳細說明',
                 speakBtn: '🔊 朗讀',
                 stopBtn: '⏹️ 停止',
@@ -666,6 +712,8 @@
                 statusLoading: 'Loading AI model, please wait...',
                 statusReady: '✅ Ready! Look at an object for 3s to show info',
                 statusError: '❌ Cannot access camera or load model.',
+                switchToFront: '🔄 Front Camera',
+                switchToBack: '🔄 Rear Camera',
                 infoHeading: '📖 Object Details',
                 speakBtn: '🔊 Read',
                 stopBtn: '⏹️ Stop',
@@ -698,6 +746,8 @@
                 statusLoading: 'AIモデルを読み込み中...',
                 statusReady: '✅ 準備完了！3秒間見つめると解説が表示されます',
                 statusError: '❌ カメラまたはモデルの読み込みに失敗しました。',
+                switchToFront: '🔄 インカメラ',
+                switchToBack: '🔄 外カメラ',
                 infoHeading: '📖 物の詳細',
                 speakBtn: '🔊 読み上げ',
                 stopBtn: '⏹️ 停止',
@@ -730,6 +780,8 @@
                 statusLoading: 'AI 모델을 불러오는 중...',
                 statusReady: '✅ 준비 완료! 3초 동안 바라보면 설명이 나타납니다',
                 statusError: '❌ 카메라 또는 모델을 불러올 수 없습니다.',
+                switchToFront: '🔄 전면 카메라',
+                switchToBack: '🔄 후면 카메라',
                 infoHeading: '📖 사물 상세 설명',
                 speakBtn: '🔊 읽기',
                 stopBtn: '⏹️ 중지',
@@ -758,7 +810,23 @@
             }
         };
 
-        // 監聽滑鼠位置（模擬眼球在電腦畫面與 AR 視窗上的注視點）
+        function updateCamButtonText() {
+            const t = i18n[currentLang];
+            btnSwitchCam.innerText = currentFacingMode === 'environment' ? t.switchToFront : t.switchToBack;
+        }
+
+        // 切換前後置鏡頭
+        async function switchCamera() {
+            currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+            updateCamButtonText();
+            try {
+                await setupCamera();
+            } catch (err) {
+                console.error('切換鏡頭失敗:', err);
+                statusText.innerText = i18n[currentLang].statusError;
+            }
+        }
+
         const leftPane = document.querySelector('.left-pane');
         leftPane.addEventListener('mousemove', (e) => {
             const rect = desktopCanvas.getBoundingClientRect();
@@ -769,16 +837,6 @@
         });
         leftPane.addEventListener('mouseleave', () => {
             desktopPointer.active = false;
-        });
-
-        arFloatWindow.addEventListener('mousemove', (e) => {
-            const rect = arFloatWindow.getBoundingClientRect();
-            arPointer.x = e.clientX - rect.left;
-            arPointer.y = e.clientY - rect.top;
-            arPointer.active = true;
-        });
-        arFloatWindow.addEventListener('mouseleave', () => {
-            arPointer.active = false;
         });
 
         setInterval(() => {
@@ -836,6 +894,7 @@
             document.getElementById('thScore').innerText = t.thScore;
             document.getElementById('thTime').innerText = t.thTime;
             document.getElementById('thAction').innerText = t.thAction;
+            updateCamButtonText();
 
             if (modelState === 'loading') statusText.innerText = t.statusLoading;
             else if (modelState === 'ready') statusText.innerText = t.statusReady;
@@ -849,12 +908,21 @@
             }
         }
 
+        // 啟動指定方向（前／後）的鏡頭
         async function setupCamera() {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+            }
+            const constraints = {
+                video: {
+                    facingMode: { ideal: currentFacingMode },
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 }
+                },
                 audio: false
-            });
-            video.srcObject = stream;
+            };
+            currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+            video.srcObject = currentStream;
             return new Promise((resolve) => {
                 video.onloadedmetadata = () => {
                     desktopCanvas.width = video.videoWidth;
@@ -868,6 +936,7 @@
 
         function syncDesktopCanvasSize() {
             const rect = video.getBoundingClientRect();
+            if (!video.videoWidth || !video.videoHeight) return;
             const videoRatio = video.videoWidth / video.videoHeight;
             const elemRatio = rect.width / rect.height;
             let drawW = rect.width, drawH = rect.height;
@@ -1020,7 +1089,6 @@
             }
         }
 
-        // 只寫入紀錄表與截圖，不再一偵測到就立刻彈出說明框（改由注視 3 秒或點擊按鈕觸發）
         async function logAndProcessItemAsync(itemClass, score, bbox) {
             if (recordedClasses.has(itemClass)) return;
             recordedClasses.add(itemClass);
@@ -1041,23 +1109,19 @@
             tableBody.prepend(row);
         }
 
-        // 判斷某個點 (px, py) 是否落在物品框 [x, y, w, h] 內
         function isPointInBox(px, py, bbox) {
             const [x, y, w, h] = bbox;
             return px >= x && px <= x + w && py >= y && py <= y + h;
         }
 
-        // 在畫布上繪製 3 秒注視倒數圓環
         function drawGazeProgressRing(context, cx, cy, progress, remainSec, radius = 22) {
             context.save();
-            // 背景淡圓環
             context.strokeStyle = 'rgba(0, 229, 255, 0.28)';
             context.lineWidth = 4;
             context.beginPath();
             context.arc(cx, cy, radius, 0, Math.PI * 2);
             context.stroke();
 
-            // 倒數進度條
             context.strokeStyle = progress >= 1 ? '#00ffaa' : '#00e5ff';
             context.lineWidth = 4;
             context.lineCap = 'round';
@@ -1067,7 +1131,6 @@
             context.arc(cx, cy, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
             context.stroke();
 
-            // 中間剩餘秒數文字
             context.shadowBlur = 0;
             context.fillStyle = '#ffffff';
             context.font = 'bold 12px "Segoe UI", sans-serif';
@@ -1077,7 +1140,6 @@
             context.restore();
         }
 
-        // 更新眼球注視 3 秒狀態（優先使用滑鼠游標，若無則使用畫面正中央準星）
         function updateGazeDwell(predictions) {
             const validPreds = predictions.filter(p => p.score > 0.65);
             const gazeX = desktopPointer.active ? desktopPointer.x : desktopCanvas.width / 2;
@@ -1102,7 +1164,6 @@
             const progress = Math.min(1, elapsed / GAZE_DWELL_MS);
             const remainSec = Math.max(0, (GAZE_DWELL_MS - elapsed) / 1000).toFixed(1);
 
-            // 注視滿 3 秒且尚未觸發過此物品 → 自動彈出說明框！
             if (elapsed >= GAZE_DWELL_MS && gazeTriggeredClass !== hitPred.class) {
                 gazeTriggeredClass = hitPred.class;
                 showItemInfoInPage(hitPred.class);
@@ -1181,7 +1242,6 @@
                 aCtx.restore();
             });
 
-            // 若正在注視中，於 AR 眼鏡中心繪製倒數環
             if (gazeState.hitClass && gazeState.progress < 1) {
                 drawGazeProgressRing(aCtx, cw / 2, ch / 2, gazeState.progress, gazeState.remainSec, isARExpanded ? 26 : 16);
             }
@@ -1189,39 +1249,37 @@
 
         async function detectFrame() {
             syncDesktopCanvasSize();
-            const predictions = await model.detect(video);
-            dCtx.clearRect(0, 0, desktopCanvas.width, desktopCanvas.height);
+            if (video.readyState >= 2) {
+                const predictions = await model.detect(video);
+                dCtx.clearRect(0, 0, desktopCanvas.width, desktopCanvas.height);
 
-            // 更新注視 3 秒判斷
-            const gazeState = updateGazeDwell(predictions);
+                const gazeState = updateGazeDwell(predictions);
 
-            // 1. 繪製原始電腦版偵測框
-            predictions.forEach(prediction => {
-                if (prediction.score > 0.65) {
-                    const [x, y, width, height] = prediction.bbox;
-                    const text = `${prediction.class} (${Math.round(prediction.score * 100)}%)`;
-                    const isGazing = prediction.class === gazeState.hitClass;
-                    const isRecorded = recordedClasses.has(prediction.class);
+                predictions.forEach(prediction => {
+                    if (prediction.score > 0.65) {
+                        const [x, y, width, height] = prediction.bbox;
+                        const text = `${prediction.class} (${Math.round(prediction.score * 100)}%)`;
+                        const isGazing = prediction.class === gazeState.hitClass;
+                        const isRecorded = recordedClasses.has(prediction.class);
 
-                    dCtx.strokeStyle = isGazing ? '#00e5ff' : (isRecorded ? '#00ff9d' : '#ffea00');
-                    dCtx.lineWidth = isGazing ? 5 : 4;
-                    dCtx.strokeRect(x, y, width, height);
+                        dCtx.strokeStyle = isGazing ? '#00e5ff' : (isRecorded ? '#00ff9d' : '#ffea00');
+                        dCtx.lineWidth = isGazing ? 5 : 4;
+                        dCtx.strokeRect(x, y, width, height);
 
-                    dCtx.fillStyle = dCtx.strokeStyle;
-                    dCtx.font = 'bold 22px Arial';
-                    dCtx.fillText(text, x, y > 26 ? y - 8 : 26);
+                        dCtx.fillStyle = dCtx.strokeStyle;
+                        dCtx.font = 'bold 22px Arial';
+                        dCtx.fillText(text, x, y > 26 ? y - 8 : 26);
 
-                    logAndProcessItemAsync(prediction.class, prediction.score, prediction.bbox);
+                        logAndProcessItemAsync(prediction.class, prediction.score, prediction.bbox);
+                    }
+                });
+
+                if (gazeState.hitClass && gazeState.progress < 1) {
+                    drawGazeProgressRing(dCtx, gazeState.gazeX, gazeState.gazeY, gazeState.progress, gazeState.remainSec, 28);
                 }
-            });
 
-            // 在電腦版注視點上繪製 3 秒倒數進度環
-            if (gazeState.hitClass && gazeState.progress < 1) {
-                drawGazeProgressRing(dCtx, gazeState.gazeX, gazeState.gazeY, gazeState.progress, gazeState.remainSec, 28);
+                renderARGlassesView(predictions, gazeState);
             }
-
-            // 2. 同步繪製右下角懸浮 AR 眼鏡畫面
-            renderARGlassesView(predictions, gazeState);
 
             requestAnimationFrame(detectFrame);
         }
@@ -1232,6 +1290,7 @@
                 model = await cocoSsd.load();
                 modelState = 'ready';
                 statusText.innerText = i18n[currentLang].statusReady;
+                updateCamButtonText();
                 detectFrame();
             } catch (err) {
                 modelState = 'error';
